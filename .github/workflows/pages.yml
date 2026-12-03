@@ -15,13 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     # The API address is known only once the API is deployed: set the API_URL repository variable, then run this.
     if: vars.API_URL != ''
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -40,5 +37,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: publish/wwwroot
+
+  # A separate job: in the same job deploy-pages intermittently misses the artifact just uploaded (actions/deploy-pages#451).
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

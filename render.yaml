@@ -1,0 +1,33 @@
+# Render Blueprint: the API container and its database. Render generates the secrets, none live here.
+services:
+  - type: web
+    name: helpdesk-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./src/Helpdesk.Api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /swagger/index.html
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: ConnectionStrings__Default
+        fromDatabase:
+          name: helpdesk-db
+          property: connectionString
+      - key: Jwt__Key
+        generateValue: true
+      - key: Jwt__Issuer
+        value: helpdesk
+      - key: Cors__Origin
+        value: https://azhgulovrasul.github.io
+
+databases:
+  - name: helpdesk-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "17"
+    databaseName: helpdesk
+    user: helpdesk
+    ipAllowList: [] # Reachable from Render services only.

@@ -1,0 +1,44 @@
+name: Deploy frontend to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # The API address is known only once the API is deployed: set the API_URL repository variable, then run this.
+    if: vars.API_URL != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Point the app at the API
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          [[ $API_URL =~ ^https://[A-Za-z0-9./-]+$ ]] || { echo "API_URL must look like https://name.onrender.com"; exit 1; }
+          printf '{"ApiUrl":"%s"}\n' "$API_URL" > src/Helpdesk.Web/wwwroot/appsettings.json
+      - run: >
+          dotnet publish src/Helpdesk.Web -c Release -o publish
+          -p:GHPages=true -p:GHPagesBase="/${{ github.event.repository.name }}/"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/wwwroot
+      - id: deployment
+        uses: actions/deploy-pages@v4

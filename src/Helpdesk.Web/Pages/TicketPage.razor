@@ -1,0 +1,201 @@
+@page "/tickets/{Id:int}"
+@attribute [Authorize]
+@implements IDisposable
+@inject ApiClient Api
+@inject Notifications Notifications
+@inject ISnackbar Snackbar
+
+<PageTitle>Заявка #@Id — Helpdesk</PageTitle>
+
+<MudButton Href="." StartIcon="@Icons.Material.Filled.ArrowBack" Class="mb-2">К списку</MudButton>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+else if (_details is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    var t = _details.Ticket;
+    <MudPaper Class="pa-6 mb-4">
+        <MudText Typo="Typo.h5">#@t.Id @t.Title</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="my-2">
+            <MudChip T="string" Color="@t.Status.Color()">@t.Status.Text()</MudChip>
+            <MudChip T="string" Color="@t.Priority.Color()">@t.Priority.Text()</MudChip>
+            <MudChip T="string">@t.Category.Text()</MudChip>
+        </MudStack>
+        <MudText Typo="Typo.body2" Class="mb-4">
+            Автор: @t.CreatedBy · Исполнитель: @(t.Assignee ?? "не назначен") · Создана: @t.CreatedAt.Local()
+            @if (t.ResolvedAt is { } resolved)
+            {
+                <span> · Решена: @resolved.Local()</span>
+            }
+        </MudText>
+        <MudText Style="white-space: pre-wrap">@_details.Description</MudText>
+
+        <MudStack Row="true" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="mt-4">
+            @if (_details.CanTake)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="TakeAsync">Взять себе</MudButton>
+            }
+            @foreach (var status in _details.AllowedStatuses)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" OnClick="@(() => SetStatusAsync(status))">
+                    @ActionText(t.Status, status)
+                </MudButton>
+            }
+        </MudStack>
+
+        @if (_assignees.Count > 0 && t.Status != TicketStatus.Closed)
+        {
+            <MudSelect T="int?" Value="t.AssigneeId" ValueChanged="AssignAsync" Label="Назначить исполнителя" Clearable="true" Disabled="_busy"
+                       ToStringFunc="@(v => _assignees.FirstOrDefault(a => a.Id == v)?.FullName ?? "")" Class="mt-4" Style="max-width: 360px">
+                @foreach (var a in _assignees)
+                {
+                    <MudSelectItem T="int?" Value="a.Id">@a.FullName</MudSelectItem>
+                }
+            </MudSelect>
+        }
+    </MudPaper>
+
+    <MudTabs Elevation="1" Rounded="true" TabPanelsClass="pa-4" KeepPanelsAlive="true">
+        <MudTabPanel Text="@($"Комментарии ({_details.Comments.Count})")">
+            @foreach (var c in _details.Comments)
+            {
+                <MudPaper Outlined="true" Class="pa-3 mb-2" Style="@(c.IsInternal ? "background: var(--mud-palette-warning-hover)" : "")">
+                    <MudText Typo="Typo.caption">@c.Author · @c.CreatedAt.Local() @(c.IsInternal ? "· внутренний" : "")</MudText>
+                    <MudText Style="white-space: pre-wrap">@c.Text</MudText>
+                </MudPaper>
+            }
+            <EditForm Model="_comment" OnValidSubmit="AddCommentAsync">
+                <DataAnnotationsValidator />
+                <MudTextField @bind-Value="_comment.Text" For="@(() => _comment.Text)" Label="Комментарий" Lines="3" MaxLength="4000" />
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2">
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">Отправить</MudButton>
+                    @if (_isStaff)
+                    {
+                        <MudCheckBox @bind-Value="_comment.IsInternal" Label="Внутренний (не виден сотруднику)" />
+                    }
+                </MudStack>
+            </EditForm>
+        </MudTabPanel>
+        <MudTabPanel Text="История">
+            @if (_history.Count == 0)
+            {
+                <MudText>Изменений пока нет.</MudText>
+            }
+            @foreach (var h in _history)
+            {
+                <MudText Typo="Typo.body2" Class="mb-1">
+                    @h.ChangedAt.Local() — @h.ChangedBy: @(h.Field == "Status" ? "статус" : "исполнитель")
+                    «@Labels.HistoryValue(h.Field, h.OldValue)» → «@Labels.HistoryValue(h.Field, h.NewValue)»
+                </MudText>
+            }
+        </MudTabPanel>
+    </MudTabs>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private TicketDetailsDto? _details;
+    private List<HistoryDto> _history = [];
+    private List<UserDto> _assignees = [];
+    private AddCommentRequest _comment = new();
+    private string? _error;
+    private bool _isStaff;
+    private bool _busy;
+    private int _myId;
+    private int _loadedId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notifications.Received += OnReceived;
+        var user = (await AuthState).User;
+        _isStaff = user.IsStaff();
+        _myId = user.Id();
+        if (user.IsInRole(nameof(Role.Admin)))
+            await Snackbar.TryAsync(async () => _assignees = await Api.GetAsync<List<UserDto>>("api/users/assignees"));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        _details = null;
+        _error = null;
+        _comment = new();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = Id;
+        try
+        {
+            var details = await Api.GetAsync<TicketDetailsDto>($"api/tickets/{id}");
+            var history = await Api.GetAsync<List<HistoryDto>>($"api/tickets/{id}/history");
+            if (id != Id) return;
+            (_details, _history, _error) = (details, history, null);
+        }
+        catch (ApiException e)
+        {
+            if (id != Id) return;
+            if (_details is null) _error = e.Message;
+            else Snackbar.Add(e.Message, Severity.Error);
+        }
+    }
+
+    private async Task ActAsync(Func<Task> action)
+    {
+        _busy = true;
+        await Snackbar.TryAsync(action);
+        // Reload after failures too: a 409 means someone else changed the ticket.
+        await LoadAsync();
+        _busy = false;
+    }
+
+    private Task TakeAsync() => ActAsync(async () =>
+    {
+        var taken = await Api.PatchAsync<TicketDetailsDto>($"api/tickets/{Id}/assignee", new AssignRequest { AssigneeId = _myId });
+        if (taken.Ticket.Status == TicketStatus.New)
+            await Api.PatchAsync<TicketDetailsDto>($"api/tickets/{Id}/status", new ChangeStatusRequest { Status = TicketStatus.InProgress });
+    });
+
+    private Task SetStatusAsync(TicketStatus status) => ActAsync(() =>
+        Api.PatchAsync<TicketDetailsDto>($"api/tickets/{Id}/status", new ChangeStatusRequest { Status = status }));
+
+    private Task AssignAsync(int? assigneeId) => ActAsync(() =>
+        Api.PatchAsync<TicketDetailsDto>($"api/tickets/{Id}/assignee", new AssignRequest { AssigneeId = assigneeId }));
+
+    private Task AddCommentAsync() => ActAsync(async () =>
+    {
+        await Api.PostAsync<CommentDto>($"api/tickets/{Id}/comments", _comment);
+        _comment = new();
+    });
+
+    private static string ActionText(TicketStatus from, TicketStatus to) => to switch
+    {
+        TicketStatus.InProgress => from switch
+        {
+            TicketStatus.Resolved => "Проблема не решена",
+            TicketStatus.WaitingForUser => "Вернуть в работу",
+            _ => "В работу"
+        },
+        TicketStatus.WaitingForUser => "Ждать пользователя",
+        TicketStatus.Resolved => "Решена",
+        TicketStatus.Closed => "Закрыть",
+        _ => to.Text()
+    };
+
+    private void OnReceived(string name, TicketEvent e)
+    {
+        if (e.TicketId == Id) _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    }
+
+    public void Dispose() => Notifications.Received -= OnReceived;
+}

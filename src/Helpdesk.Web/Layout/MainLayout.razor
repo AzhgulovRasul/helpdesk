@@ -1,0 +1,74 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject Session Session
+@inject Notifications Notifications
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<MudThemeProvider />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="1" Dense="true">
+        <MudButton Href="." Color="Color.Inherit" StartIcon="@Icons.Material.Filled.SupportAgent">Helpdesk</MudButton>
+        <AuthorizeView Roles="Admin">
+            <MudButton Href="stats" Color="Color.Inherit">Статистика</MudButton>
+            <MudButton Href="users" Color="Color.Inherit">Пользователи</MudButton>
+        </AuthorizeView>
+        <MudSpacer />
+        <AuthorizeView Context="auth">
+            <MudText Typo="Typo.body2" Class="mr-2 d-none d-sm-flex">@auth.User.Identity!.Name</MudText>
+            <MudIconButton Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" aria-label="Выйти" OnClick="LogoutAsync" />
+        </AuthorizeView>
+    </MudAppBar>
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.Large" Class="py-6">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    protected override void OnInitialized() => Notifications.Received += OnReceived;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = (await AuthState).User;
+        _myId = user.Id();
+        if (user.Identity?.IsAuthenticated == true)
+            _ = Notifications.StartAsync(); // Retries in the background; the page must not wait for it.
+        else
+            await Notifications.StopAsync();
+    }
+
+    private int _myId;
+
+    private void OnReceived(string name, TicketEvent e)
+    {
+        if (e.ActorId == _myId) return; // Pages still refresh; only the toast about your own action is noise.
+        var text = name switch
+        {
+            HubEvents.TicketCreated => "Новая заявка",
+            HubEvents.StatusChanged => $"Статус «{e.Status.Text()}»",
+            _ => "Новый комментарий"
+        };
+        _ = InvokeAsync(() => Snackbar.Add($"{text}: #{e.TicketId} {e.Title}", Severity.Info, o => o.OnClick = _ =>
+        {
+            Navigation.NavigateTo($"tickets/{e.TicketId}");
+            return Task.CompletedTask;
+        }));
+    }
+
+    private async Task LogoutAsync()
+    {
+        await Notifications.StopAsync();
+        await Session.LogoutAsync();
+        Navigation.NavigateTo("login");
+    }
+
+    public void Dispose() => Notifications.Received -= OnReceived;
+}

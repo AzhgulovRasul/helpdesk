@@ -1,0 +1,68 @@
+@page "/stats"
+@attribute [Authorize(Roles = "Admin")]
+@implements IDisposable
+@inject ApiClient Api
+@inject Notifications Notifications
+@inject ISnackbar Snackbar
+
+<PageTitle>Статистика — Helpdesk</PageTitle>
+<MudText Typo="Typo.h5" Class="mb-4">Статистика</MudText>
+
+@if (_stats is null)
+{
+    <MudProgressLinear Indeterminate="@_loading" />
+}
+else
+{
+    var total = _stats.ByStatus.Values.Sum();
+    <MudGrid>
+        @foreach (var status in Enum.GetValues<TicketStatus>())
+        {
+            <MudItem xs="6" md="2">
+                <MudPaper Class="pa-4">
+                    <MudText Typo="Typo.h4">@_stats.ByStatus.GetValueOrDefault(status)</MudText>
+                    <MudText Typo="Typo.body2">@status.Text()</MudText>
+                </MudPaper>
+            </MudItem>
+        }
+        <MudItem xs="6" md="2">
+            <MudPaper Class="pa-4">
+                <MudText Typo="Typo.h4">@(_stats.AverageResolutionHours is { } h ? h.ToString("0.#") : "—")</MudText>
+                <MudText Typo="Typo.body2">Среднее решение, ч</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12">
+            <MudPaper Class="pa-4">
+                <MudText Typo="Typo.h6" Class="mb-2">По категориям</MudText>
+                @foreach (var category in Enum.GetValues<Category>())
+                {
+                    var count = _stats.ByCategory.GetValueOrDefault(category);
+                    <MudText Typo="Typo.body2" Class="mt-3">@category.Text(): @count</MudText>
+                    <MudProgressLinear Value="@(total == 0 ? 0 : 100.0 * count / total)" Color="Color.Primary" Size="Size.Large"
+                                       aria-label="@category.Text()" />
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private StatsDto? _stats;
+    private bool _loading = true;
+
+    protected override Task OnInitializedAsync()
+    {
+        Notifications.Received += OnReceived;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await Snackbar.TryAsync(async () => _stats = await Api.GetAsync<StatsDto>("api/stats"));
+        _loading = false;
+    }
+
+    private void OnReceived(string name, TicketEvent e) => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    public void Dispose() => Notifications.Received -= OnReceived;
+}

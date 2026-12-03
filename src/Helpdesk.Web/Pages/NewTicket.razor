@@ -1,0 +1,89 @@
+@page "/tickets/new"
+@attribute [Authorize]
+@inject ApiClient Api
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Новая заявка — Helpdesk</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Medium">
+    <MudPaper Class="pa-6">
+        <MudText Typo="Typo.h5" Class="mb-4">Новая заявка</MudText>
+        <EditForm Model="_model" OnValidSubmit="CreateAsync">
+            <DataAnnotationsValidator />
+            <MudStack>
+                <MudTextField @bind-Value="_model.Title" For="@(() => _model.Title)" Label="Тема" MaxLength="200" />
+                <MudTextField @bind-Value="_model.Description" For="@(() => _model.Description)" Label="Описание" Lines="6" MaxLength="4000"
+                              OnBlur="SuggestAsync" />
+                <MudSelect T="Category?" Value="_model.Category" ValueChanged="@(v => Choose(() => _model.Category = v))" For="@(() => _model.Category)" Label="Категория"
+                           ToStringFunc="@(v => v?.Text() ?? "")">
+                    @foreach (var c in Enum.GetValues<Category>())
+                    {
+                        <MudSelectItem T="Category?" Value="c">@c.Text()</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudSelect T="Priority?" Value="_model.Priority" ValueChanged="@(v => Choose(() => _model.Priority = v))" For="@(() => _model.Priority)" Label="Приоритет"
+                           ToStringFunc="@(v => v?.Text() ?? "")">
+                    @foreach (var p in Enum.GetValues<Priority>())
+                    {
+                        <MudSelectItem T="Priority?" Value="p">@p.Text()</MudSelectItem>
+                    }
+                </MudSelect>
+                @if (_hint is not null)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">Категория и приоритет: @_hint. Можно изменить.</MudAlert>
+                }
+                <MudStack Row="true">
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">Создать</MudButton>
+                    <MudButton Href=".">Отмена</MudButton>
+                </MudStack>
+            </MudStack>
+        </EditForm>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private readonly CreateTicketRequest _model = new();
+    private string? _hint;
+    private string _suggestedFor = "";
+    private bool _chosenByUser;
+    private bool _busy;
+
+    private void Choose(Action change)
+    {
+        change();
+        _chosenByUser = true;
+        _hint = null;
+    }
+
+    private async Task SuggestAsync()
+    {
+        var text = _model.Title + "\n" + _model.Description;
+        if (_chosenByUser || string.IsNullOrWhiteSpace(_model.Title) || text == _suggestedFor) return;
+        _suggestedFor = text;
+        try
+        {
+            var result = await Api.PostAsync<Classification>("api/tickets/classify",
+                new ClassifyRequest { Title = _model.Title, Description = _model.Description });
+            if (_chosenByUser) return;
+            _model.Category = result.Category;
+            _model.Priority = result.Priority;
+            _hint = result.ByAi ? "предложено ИИ" : "подобрано по ключевым словам";
+        }
+        catch (ApiException)
+        {
+            // A suggestion is optional; the user picks the values by hand.
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        _busy = true;
+        await Snackbar.TryAsync(async () =>
+        {
+            var created = await Api.PostAsync<TicketDetailsDto>("api/tickets", _model);
+            Navigation.NavigateTo($"tickets/{created.Ticket.Id}");
+        });
+        _busy = false;
+    }
+}

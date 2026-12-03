@@ -1,0 +1,53 @@
+@page "/users"
+@attribute [Authorize(Roles = "Admin")]
+@inject ApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Пользователи — Helpdesk</PageTitle>
+<MudText Typo="Typo.h5" Class="mb-4">Пользователи</MudText>
+
+<MudTable T="UserDto" Items="_users" Loading="_loading" Breakpoint="Breakpoint.Sm">
+    <HeaderContent><MudTh>Имя</MudTh><MudTh>Email</MudTh><MudTh>Отдел</MudTh><MudTh>Роль</MudTh></HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Имя">@context.FullName</MudTd>
+        <MudTd DataLabel="Email">@(context.Email.Length > 0 ? context.Email : "скрыт в демо-режиме")</MudTd>
+        <MudTd DataLabel="Отдел">@context.Department</MudTd>
+        <MudTd DataLabel="Роль">
+            @if (context.Email.EndsWith(Demo.Domain, StringComparison.Ordinal))
+            {
+                @context.Role.Text()
+            }
+            else
+            {
+                var user = context;
+                <MudSelect T="Role" Value="user.Role" ValueChanged="@(r => ChangeAsync(user, r))" Dense="true" ToStringFunc="@(r => r.Text())"
+                           aria-label="@($"Роль: {user.FullName}")">
+                    @foreach (var role in Enum.GetValues<Role>())
+                    {
+                        <MudSelectItem T="Role" Value="role">@role.Text()</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+        </MudTd>
+    </RowTemplate>
+</MudTable>
+
+@code {
+    private List<UserDto> _users = [];
+    private bool _loading = true;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await Snackbar.TryAsync(async () => _users = await Api.GetAsync<List<UserDto>>("api/users"));
+        _loading = false;
+    }
+
+    private async Task ChangeAsync(UserDto user, Role role)
+    {
+        if (await Snackbar.TryAsync(() => Api.PatchAsync<UserDto>($"api/users/{user.Id}/role", new ChangeRoleRequest { Role = role })))
+            Snackbar.Add("Роль изменена", Severity.Success);
+        await LoadAsync();
+    }
+}

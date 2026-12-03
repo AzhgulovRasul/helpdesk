@@ -1,0 +1,68 @@
+@page "/login"
+@inject ApiClient Api
+@inject Session Session
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Вход — Helpdesk</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small">
+    <MudPaper Class="pa-6">
+        <MudTabs>
+            <MudTabPanel Text="Вход">
+                <EditForm Model="_login" OnValidSubmit="@(() => SubmitAsync("api/auth/login", _login))" class="pt-4">
+                    <DataAnnotationsValidator />
+                    <MudStack>
+                        <MudTextField @bind-Value="_login.Email" For="@(() => _login.Email)" Label="Email" InputType="InputType.Email" />
+                        <MudTextField @bind-Value="_login.Password" For="@(() => _login.Password)" Label="Пароль" InputType="InputType.Password" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">Войти</MudButton>
+                    </MudStack>
+                </EditForm>
+                <MudText Typo="Typo.subtitle2" Class="mt-6 mb-2">Демо-аккаунты, пароль @Demo.Password</MudText>
+                <MudStack Row="true" Wrap="Wrap.Wrap">
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => DemoAsync(Demo.Employee))">Сотрудник</MudButton>
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => DemoAsync(Demo.Agent))">Специалист</MudButton>
+                    <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="@(() => DemoAsync(Demo.Admin))">Администратор</MudButton>
+                </MudStack>
+            </MudTabPanel>
+            <MudTabPanel Text="Регистрация">
+                <EditForm Model="_register" OnValidSubmit="@(() => SubmitAsync("api/auth/register", _register))" class="pt-4">
+                    <DataAnnotationsValidator />
+                    <MudStack>
+                        <MudTextField @bind-Value="_register.FullName" For="@(() => _register.FullName)" Label="Имя и фамилия" />
+                        <MudTextField @bind-Value="_register.Department" For="@(() => _register.Department)" Label="Отдел" />
+                        <MudTextField @bind-Value="_register.Email" For="@(() => _register.Email)" Label="Email" InputType="InputType.Email" />
+                        <MudTextField @bind-Value="_register.Password" For="@(() => _register.Password)" Label="Пароль (от 8 символов)" InputType="InputType.Password" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">Зарегистрироваться</MudButton>
+                    </MudStack>
+                </EditForm>
+            </MudTabPanel>
+        </MudTabs>
+        @if (_busy)
+        {
+            <MudProgressLinear Indeterminate="true" Class="mt-4" />
+            <MudText Typo="Typo.caption">Если сервер спал, первый запрос идёт до минуты.</MudText>
+        }
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private readonly LoginRequest _login = new();
+    private readonly RegisterRequest _register = new();
+    private bool _busy;
+
+    private Task DemoAsync(string email) =>
+        SubmitAsync("api/auth/login", new LoginRequest { Email = email, Password = Demo.Password });
+
+    private async Task SubmitAsync(string url, object request)
+    {
+        _busy = true;
+        await Snackbar.TryAsync(async () =>
+        {
+            var auth = await Api.PostAsync<AuthResponse>(url, request);
+            await Session.SignInAsync(auth);
+            Navigation.NavigateTo("");
+        });
+        _busy = false;
+    }
+}

@@ -1,0 +1,123 @@
+@page "/"
+@attribute [Authorize]
+@implements IDisposable
+@inject ApiClient Api
+@inject Notifications Notifications
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Заявки — Helpdesk</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h5">@(_isStaff ? "Все заявки" : "Мои заявки")</MudText>
+    <MudSpacer />
+    <MudButton Href="tickets/new" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add">Новая заявка</MudButton>
+</MudStack>
+
+<MudPaper Class="pa-4 mb-4">
+    <MudGrid>
+        <MudItem xs="12" md="4">
+            <MudTextField T="string" Value="_query.Q" ValueChanged="@(v => FilterAsync(() => _query.Q = v))" DebounceInterval="400"
+                          Label="Поиск" MaxLength="200" Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Search" />
+        </MudItem>
+        <MudItem xs="6" md="2">
+            <MudSelect T="TicketStatus?" Value="_query.Status" ValueChanged="@(v => FilterAsync(() => _query.Status = v))" Label="Статус" Clearable="true"
+                       ToStringFunc="@(v => v?.Text() ?? "")">
+                @foreach (var s in Enum.GetValues<TicketStatus>())
+                {
+                    <MudSelectItem T="TicketStatus?" Value="s">@s.Text()</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="6" md="2">
+            <MudSelect T="Priority?" Value="_query.Priority" ValueChanged="@(v => FilterAsync(() => _query.Priority = v))" Label="Приоритет" Clearable="true"
+                       ToStringFunc="@(v => v?.Text() ?? "")">
+                @foreach (var p in Enum.GetValues<Priority>())
+                {
+                    <MudSelectItem T="Priority?" Value="p">@p.Text()</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="6" md="2">
+            <MudSelect T="Category?" Value="_query.Category" ValueChanged="@(v => FilterAsync(() => _query.Category = v))" Label="Категория" Clearable="true"
+                       ToStringFunc="@(v => v?.Text() ?? "")">
+                @foreach (var c in Enum.GetValues<Category>())
+                {
+                    <MudSelectItem T="Category?" Value="c">@c.Text()</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        @if (_isStaff)
+        {
+            <MudItem xs="6" md="2">
+                <MudSelect T="int?" Value="_query.AssigneeId" ValueChanged="@(v => FilterAsync(() => _query.AssigneeId = v))" Label="Исполнитель" Clearable="true"
+                           ToStringFunc="@(v => _assignees.FirstOrDefault(a => a.Id == v)?.FullName ?? "")">
+                    @foreach (var a in _assignees)
+                    {
+                        <MudSelectItem T="int?" Value="a.Id">@a.FullName</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+        }
+    </MudGrid>
+</MudPaper>
+
+<MudTable @ref="_table" T="TicketDto" ServerData="LoadAsync" Hover="true" Breakpoint="Breakpoint.Sm">
+    <HeaderContent>
+        <MudTh>№</MudTh><MudTh>Тема</MudTh><MudTh>Категория</MudTh><MudTh>Приоритет</MudTh>
+        <MudTh>Статус</MudTh><MudTh>Исполнитель</MudTh><MudTh>Создана</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="№">@context.Id</MudTd>
+        <MudTd DataLabel="Тема"><MudLink Href="@($"tickets/{context.Id}")">@context.Title</MudLink></MudTd>
+        <MudTd DataLabel="Категория">@context.Category.Text()</MudTd>
+        <MudTd DataLabel="Приоритет"><MudChip T="string" Size="Size.Small" Color="@context.Priority.Color()">@context.Priority.Text()</MudChip></MudTd>
+        <MudTd DataLabel="Статус"><MudChip T="string" Size="Size.Small" Color="@context.Status.Color()">@context.Status.Text()</MudChip></MudTd>
+        <MudTd DataLabel="Исполнитель">@(context.Assignee ?? "—")</MudTd>
+        <MudTd DataLabel="Создана">@context.CreatedAt.Local()</MudTd>
+    </RowTemplate>
+    <NoRecordsContent><MudText>Заявок не найдено.</MudText></NoRecordsContent>
+    <PagerContent><MudTablePager RowsPerPageString="На странице:" /></PagerContent>
+</MudTable>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private readonly TicketQuery _query = new();
+    private MudTable<TicketDto>? _table;
+    private List<UserDto> _assignees = [];
+    private bool _isStaff;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notifications.Received += OnReceived;
+        _isStaff = (await AuthState).User.IsStaff();
+        if (_isStaff)
+            await Snackbar.TryAsync(async () => _assignees = await Api.GetAsync<List<UserDto>>("api/users/assignees"));
+    }
+
+    private async Task<TableData<TicketDto>> LoadAsync(TableState state, CancellationToken ct)
+    {
+        var parameters = new Dictionary<string, object?>
+        {
+            ["q"] = _query.Q, ["status"] = _query.Status?.ToString(), ["priority"] = _query.Priority?.ToString(),
+            ["category"] = _query.Category?.ToString(), ["assigneeId"] = _query.AssigneeId,
+            ["page"] = state.Page + 1, ["pageSize"] = state.PageSize
+        };
+        var url = Navigation.GetUriWithQueryParameters(Navigation.ToAbsoluteUri("api/tickets").ToString(), parameters);
+        var page = new PagedResult<TicketDto>([], 0, 1, state.PageSize);
+        await Snackbar.TryAsync(async () => page = await Api.GetAsync<PagedResult<TicketDto>>("api/tickets" + new Uri(url).Query));
+        return new TableData<TicketDto> { Items = page.Items, TotalItems = page.Total };
+    }
+
+    private async Task FilterAsync(Action change)
+    {
+        change();
+        _table!.NavigateTo(MudBlazor.Page.First);
+        await _table.ReloadServerData();
+    }
+
+    private void OnReceived(string name, TicketEvent e) => _ = InvokeAsync(() => _table?.ReloadServerData() ?? Task.CompletedTask);
+
+    public void Dispose() => Notifications.Received -= OnReceived;
+}

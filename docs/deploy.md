@@ -1,19 +1,12 @@
 # Деплой
 
-```mermaid
-flowchart LR
-    pages[GitHub Pages] -- Blazor WASM --> browser[Браузер]
-    browser -- REST + JWT --> api[ASP.NET Core API<br/>Render, Docker]
-    api -- SignalR --> browser
-    api -- EF Core --> db[(PostgreSQL)]
-    api -. по желанию .-> llm[OpenAI-совместимая LLM]
-```
-
 ## 1. API и база на Render
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/AzhgulovRasul/helpdesk)
 
 Кнопка создаёт по [render.yaml](../render.yaml) веб-сервис `helpdesk-api` и базу `helpdesk-db`. Строку подключения и ключ JWT Render подставляет сам. После сборки откройте адрес сервиса и добавьте `/swagger`.
+
+Следующие коммиты Render разворачивает, только когда прошли все проверки GitHub, включая workflow фронтенда (пропущенный считается пройденным). Если он красный, API тоже не обновится.
 
 Ограничения бесплатного тарифа:
 

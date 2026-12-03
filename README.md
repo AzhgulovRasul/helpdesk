@@ -17,7 +17,9 @@
 
 ## Демо
 
-После деплоя приложение открывается по адресу <https://azhgulovrasul.github.io/helpdesk/>, Swagger по адресу сервиса на Render с `/swagger`. API на бесплатном хостинге засыпает: первый запрос после простоя идёт до минуты.
+[Открыть приложение](https://azhgulovrasul.github.io/helpdesk/) · [Swagger](https://helpdesk-api-lt6i.onrender.com/swagger)
+
+API на бесплатном хостинге засыпает: первый запрос после простоя идёт до минуты.
 
 | Роль | Email | Пароль |
 |---|---|---|
